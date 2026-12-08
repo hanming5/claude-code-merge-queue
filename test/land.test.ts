@@ -103,6 +103,34 @@ test("land lets an untracked-only dirty tree through (a scratchpad/stray file ne
   }
 });
 
+test("land discards a dirty regenerable file even when an untracked stray file is also present", async () => {
+  const { base, lane } = makeRepoWithLane();
+  try {
+    // Committed work to land, a build-tool rewrite of the regenerable file,
+    // and an untracked scratch file. Untracked files never block a rebase
+    // (see the test above), so they must not stop the regenerable discard
+    // either — otherwise the commit-first guard reports generated.txt as
+    // "uncommitted changes" even though it is configured as regenerable.
+    writeFileSync(join(lane, "file.txt"), "committed change\n");
+    git(lane, ["add", "file.txt"]);
+    git(lane, ["commit", "-q", "-m", "real work"]);
+    writeFileSync(join(lane, "generated.txt"), "build output v2 (regenerated)\n");
+    writeFileSync(join(lane, "scratch.log"), "stray untracked litter\n");
+
+    const child = spawn("node", [CLI, "land"], { cwd: lane, stdio: ["ignore", "pipe", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (d) => (stderr += String(d)));
+    const code = await waitExit(child);
+
+    assert.equal(code, 0, `regenerable dirt next to an untracked file must not block landing.\n--- stderr ---\n${stderr}`);
+    assert.doesNotMatch(stderr, /uncommitted changes — commit them/i);
+    assert.equal(readFileSync(join(lane, "generated.txt"), "utf8"), "build output v1\n", "regenerable file should be discarded");
+    assert.ok(existsSync(join(lane, "scratch.log")), "the untracked file is left alone");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("land discards a regenerable file that gets re-dirtied while waiting for the landing queue lock", async () => {
   // The exact bug this closes: land only ever checked for stray regenerable
   // dirt ONCE, before joining the queue. A build tool re-touching that same

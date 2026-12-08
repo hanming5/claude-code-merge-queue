@@ -137,9 +137,11 @@ export async function land(): Promise<void> {
   const regenerable = new Set(cfg.regenerableFiles);
   function discardRegenerableDirt(): void {
     const status = execSync("git status --porcelain", { encoding: "utf8" });
+    // Untracked files ("??") never block a rebase and aren't `git checkout --`-able,
+    // so they're neither discarded nor allowed to veto discarding the rest.
     const dirty = status
       .split("\n")
-      .filter(Boolean)
+      .filter((line) => line && !line.startsWith("??"))
       .map((line) => line.slice(3).trim());
     const blocking = dirty.filter((f) => !regenerable.has(f));
     if (dirty.length > 0 && blocking.length === 0) {
